@@ -42,7 +42,7 @@ global_asm!(
 extern "C" fn guest_main() -> ! {
     // SAFETY: the linker places a 1.5 GiB heap region above the stack top.
     unsafe { ALLOCATOR.init(addr_of_mut!(__stack_top).cast(), HEAP_CAPACITY) };
-    crate::secp_software::install();
+    crate::secp_backend::install();
 
     // SAFETY: the harness maps this immutable input aperture for the entire run.
     let stream = unsafe { core::slice::from_raw_parts(INPUT as *const u8, 128 << 20) };

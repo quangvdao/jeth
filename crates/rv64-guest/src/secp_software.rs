@@ -14,7 +14,7 @@ use revm_precompile::{Crypto, PrecompileHalt};
 mod vartime;
 
 #[derive(Debug)]
-struct SoftwareSecp;
+pub(crate) struct SoftwareSecp;
 
 #[cfg(target_arch = "riscv64")]
 pub(crate) fn install() {

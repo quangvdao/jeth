@@ -1093,6 +1093,7 @@ dependencies = [
  "postcard",
  "revm-precompile",
  "secp256k1",
+ "secp256k1-xbigint",
 ]
 
 [[package]]
@@ -2689,6 +2690,10 @@ checksum = "d4387882333d3aa8cb20530a17c69a3752e97837832f34f6dccc760e715001d9"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "secp256k1-xbigint"
+version = "0.1.0"
 
 [[package]]
 name = "semver"

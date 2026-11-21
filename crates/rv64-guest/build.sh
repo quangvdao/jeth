@@ -3,12 +3,20 @@ set -euo pipefail
 guest_sources=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR}"
 guest_features=(--no-default-features)
-if [[ ${1:-} == --custom0-keccak ]]; then
-    guest_features+=(--features custom0-keccak)
+features=
+while (( $# > 1 )); do
+    case $1 in
+        --custom0-keccak) features+=${features:+,}custom0-keccak ;;
+        --xbigint) features+=${features:+,}xbigint ;;
+        *) break ;;
+    esac
     shift
+done
+if [[ -n $features ]]; then
+    guest_features+=(--features "$features")
 fi
 if (( $# != 1 )); then
-    echo "usage: build.sh [--custom0-keccak] OUTPUT_ELF" >&2
+    echo "usage: build.sh [--custom0-keccak] [--xbigint] OUTPUT_ELF" >&2
     exit 2
 fi
 guest_output=$1
