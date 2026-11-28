@@ -11,10 +11,13 @@ use jeth_core::{decode_container, recover_block, validate_recovered};
 #[cfg(feature = "custom0-keccak")]
 use jeth_guest as _;
 
-const INPUT: usize = 0x7000_0000;
-const OUTPUT: usize = 0x7800_0000;
-const PHASE: usize = OUTPUT + 72;
-const PANIC: usize = OUTPUT + 80;
+// These values must match MemoryLayout::new for binary-jolt's block configuration
+// in crates/binary-jolt-prover/benches/support/ethblock_config.rs.
+const ADVICE_START: usize = 0x7c00_0000;
+const ADVICE_LEN: usize = 32 << 20;
+const OUTPUT_START: usize = 0x7e00_0000;
+const PHASE: usize = OUTPUT_START + 72;
+const PANIC: usize = OUTPUT_START + 80;
 const TERMINATION: usize = PANIC + 8;
 const HEAP_CAPACITY: usize = 1536 << 20;
 extern "C" {
@@ -45,7 +48,7 @@ extern "C" fn guest_main() -> ! {
     crate::secp_backend::install();
 
     // SAFETY: the harness maps this immutable input aperture for the entire run.
-    let stream = unsafe { core::slice::from_raw_parts(INPUT as *const u8, 128 << 20) };
+    let stream = unsafe { core::slice::from_raw_parts(ADVICE_START as *const u8, ADVICE_LEN) };
     let (bytes, _) = postcard::take_from_bytes::<&[u8]>(stream).expect("input framing");
     phase(1);
     let input = decode_container(bytes).expect("JEF input");
@@ -61,9 +64,9 @@ extern "C" fn guest_main() -> ! {
             .chain(result.block_hash.iter())
             .enumerate()
         {
-            write_volatile((OUTPUT + i) as *mut u8, *byte);
+            write_volatile((OUTPUT_START + i) as *mut u8, *byte);
         }
-        write_volatile((OUTPUT + 64) as *mut u64, result.gas_used);
+        write_volatile((OUTPUT_START + 64) as *mut u64, result.gas_used);
         phase(0);
         write_volatile(TERMINATION as *mut u64, 1);
     }
