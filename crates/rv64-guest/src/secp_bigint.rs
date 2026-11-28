@@ -49,6 +49,10 @@ impl CryptoProvider for BigintSecp {
 }
 
 impl Crypto for BigintSecp {
+    fn secp256r1_verify_signature(&self, msg: &[u8; 32], sig: &[u8; 64], pk: &[u8; 64]) -> bool {
+        p256_bigint::verify_signature(msg, sig, pk)
+    }
+
     fn secp256k1_ecrecover(
         &self,
         signature: &[u8; 64],
@@ -171,3 +175,68 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod p256_dispatch_tests {
+    use super::BigintSecp;
+    use alloy_primitives::hex;
+    use revm_precompile::secp256r1::{p256_verify, p256_verify_osaka};
+
+    #[test]
+    fn actual_revm_dispatch_matches_software() {
+        const CHILD: &str = "JETH_P256_DISPATCH_CHILD";
+        // REVM freezes its provider on first use. The child installs BigintSecp
+        // before any dispatch; the parent retains the stock provider.
+        let mut inputs: Vec<Vec<u8>> = include_str!("p256_bigint/revm-vectors.txt")
+            .lines()
+            .filter(|row| !row.starts_with('#'))
+            .map(|row| hex::decode(row.split_ascii_whitespace().nth(2).unwrap()).unwrap())
+            .collect();
+        inputs.extend((0..=192).map(|length| vec![0; length]));
+        let child = std::env::var_os(CHILD).is_some();
+        if child {
+            assert!(revm_precompile::install_crypto(BigintSecp));
+        }
+        let results: Vec<_> = inputs
+            .iter()
+            .flat_map(|input| {
+                [0, 3449, 3450, 6899, 6900, u64::MAX]
+                    .map(|gas| (p256_verify(input, gas), p256_verify_osaka(input, gas)))
+            })
+            .collect();
+        let receipt = format!("P256_DISPATCH_RESULTS: {results:?}");
+        if child {
+            println!("{receipt}");
+        } else {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "secp_bigint::p256_dispatch_tests::actual_revm_dispatch_matches_software",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let actual = stdout
+                .lines()
+                .find(|line| line.starts_with("P256_DISPATCH_RESULTS: "))
+                .unwrap();
+            assert_eq!(receipt, actual);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "bn254_bigint_field_test.rs"]
+mod bn254_bigint_field_test;
+#[cfg(test)]
+#[path = "bn254_tests.rs"]
+mod bn254_tests;
+#[path = "p256_bigint.rs"]
+mod p256_bigint;

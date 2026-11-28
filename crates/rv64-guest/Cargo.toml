@@ -8,9 +8,10 @@ publish = false
 
 [features]
 custom0-keccak = ["dep:jeth-guest", "jeth-guest/custom0-keccak"]
-xbigint = ["dep:secp256k1-xbigint", "secp256k1-xbigint/xbigint"]
+xbigint = ["dep:secp256k1-xbigint", "secp256k1-xbigint/xbigint", "dep:ark-ff", "ark-ff/xbigint-bn254"]
 
 [dependencies]
+ark-ff = { version = "=0.5.0", default-features = false, optional = true }
 alloy-consensus = { version = "=2.3.0", default-features = false, features = ["crypto-backend", "k256"] }
 alloy-eip7702 = { version = "=0.6.3", default-features = false, features = ["jolt-inline"] }
 alloy-primitives = { version = "=1.6.1", default-features = false }
@@ -43,3 +44,9 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+[dev-dependencies]
+p256 = { version = "=0.13.2", default-features = false, features = ["ecdsa"] }
+ark-ff = { version = "=0.5.0", default-features = false, features = ["std"] }
+ark-bn254 = { version = "=0.5.0", default-features = false, features = ["curve"] }
+ark-ec = { version = "=0.5.0", default-features = false }
