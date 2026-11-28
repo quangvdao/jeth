@@ -1,17 +1,15 @@
 # rv64-guest
 
-A bare-metal RV64IM guest that validates one Ethereum block with `jeth-core`'s portable path. It needs no zkVM SDK and runs on any RV64IM tracer that maps these apertures:
+A bare-metal RV64IM guest that validates one Ethereum block with `jeth-core`'s portable path. It needs no zkVM SDK and runs on any RV64IM tracer that implements its memory map.
 
-| Address | Use |
-|---|---|
-| `0x8000_0000` | program load address (`link.ld`) |
-| `0x7000_0000` | input: a postcard-framed byte string holding the encoded block container |
-| `0x7800_0000` | output: state root (32 bytes), block hash (32 bytes), gas used (u64) |
-| `0x7800_0048` | phase word (1 decode, 2 recover signers, 3 validate, 4 witness reveal, 5 post-state root, 0 done) |
-| `0x7800_0050` | panic flag |
-| `0x7800_0058` | termination flag |
+The host supplies the memory profile in `JETH_GUEST_LAYOUT` at build time.
+The linker places the program at `ram_start`. The guest reads the postcard-framed
+block at `advice_start` and writes the state root, block hash and little-endian
+gas usage at `output_start`. The final eight output bytes hold the phase (1 decode,
+2 recover signers, 3 validate, 4 witness reveal, 5 post-state root, 0 done).
+The panic and termination flags occupy the two words following the output region.
 
-The 1.5 GiB heap starts above the 32 MiB stack. The allocator reserves space
+The heap begins above the stack. The allocator reserves space
 from this arena until the guest exits. It can resize the most recent allocation
 in place and does not reclaim freed blocks. If an allocation does not fit,
 the allocator returns null. Infallible allocations then set the panic and
@@ -26,6 +24,8 @@ ahead of Apple Clang on `PATH`. With Homebrew LLVM, run
 `export PATH="$(brew --prefix llvm)/bin:$PATH"`.
 
 ```bash
+# Run the layout command against the binary-jolt checkout used by the host.
+export JETH_GUEST_LAYOUT="$(cargo run --locked -q --manifest-path "$jolt/Cargo.toml" -p binary-jolt-recursion --bin ethblock_memory)"
 CARGO_TARGET_DIR=target/rv64-guest crates/rv64-guest/build.sh guest.elf
 ```
 

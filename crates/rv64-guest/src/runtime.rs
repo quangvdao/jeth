@@ -2,7 +2,7 @@ use crate::block_allocator::BlockAllocator;
 use core::{
     alloc::Layout,
     arch::{asm, global_asm},
-    mem::MaybeUninit,
+    mem::{size_of, MaybeUninit},
     panic::PanicInfo,
     ptr::{addr_of_mut, write_volatile},
 };
@@ -11,15 +11,15 @@ use jeth_core::{decode_container, recover_block, validate_recovered};
 #[cfg(feature = "custom0-keccak")]
 use jeth_guest as _;
 
-// These values must match MemoryLayout::new for binary-jolt's block configuration
-// in crates/binary-jolt-prover/benches/support/ethblock_config.rs.
-const ADVICE_START: usize = 0x7c00_0000;
-const ADVICE_LEN: usize = 32 << 20;
-const OUTPUT_START: usize = 0x7e00_0000;
-const PHASE: usize = OUTPUT_START + 72;
-const PANIC: usize = OUTPUT_START + 80;
+include!(concat!(env!("OUT_DIR"), "/block_layout.rs"));
+
+const _: () = assert!(
+    OUTPUT_SIZE >= 72 + size_of::<u64>(),
+    "block output needs room for root, hash, gas and phase"
+);
+const PHASE: usize = OUTPUT_START + OUTPUT_SIZE - size_of::<u64>();
+const PANIC: usize = OUTPUT_START + OUTPUT_SIZE;
 const TERMINATION: usize = PANIC + 8;
-const HEAP_CAPACITY: usize = 1536 << 20;
 extern "C" {
     // The linker supplies the base and the runtime maps this writable region.
     static mut __stack_top: [MaybeUninit<u8>; HEAP_CAPACITY];
@@ -43,12 +43,12 @@ global_asm!(
 
 #[no_mangle]
 extern "C" fn guest_main() -> ! {
-    // SAFETY: the linker places a 1.5 GiB heap region above the stack top.
+    // SAFETY: the harness maps the declared heap capacity above the linker-defined stack top.
     unsafe { ALLOCATOR.init(addr_of_mut!(__stack_top).cast(), HEAP_CAPACITY) };
     crate::secp_backend::install();
 
     // SAFETY: the harness maps this immutable input aperture for the entire run.
-    let stream = unsafe { core::slice::from_raw_parts(ADVICE_START as *const u8, ADVICE_LEN) };
+    let stream = unsafe { core::slice::from_raw_parts(ADVICE_START as *const u8, ADVICE_LENGTH) };
     let (bytes, _) = postcard::take_from_bytes::<&[u8]>(stream).expect("input framing");
     phase(1);
     let input = decode_container(bytes).expect("JEF input");
@@ -57,7 +57,7 @@ extern "C" fn guest_main() -> ! {
     let recovered = recover_block(input.block, input.signers).expect("signatures");
     phase(3);
     let result = validate_recovered(recovered, input.witness).expect("state root and consensus");
-    // SAFETY: the harness reserves 80 output bytes and two control words.
+    // SAFETY: the host reserves space for the output and its two control words.
     unsafe {
         for (i, byte) in expected_root
             .iter()
