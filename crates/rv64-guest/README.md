@@ -1,19 +1,19 @@
 # rv64-guest
 
-A bare-metal RV64IM guest that validates one Ethereum block with `jeth-core`'s portable path. It needs no zkVM SDK and runs on any RV64IM tracer that implements its memory map.
+A bare-metal RV64IM guest that validates one Ethereum block with `jeth-core`'s portable path. It needs no zkVM SDK and requires a tracer that implements its memory map and the Jolt halt instructions.
 
 The host supplies the memory profile in `JETH_GUEST_LAYOUT` at build time.
 The linker places the program at `ram_start`. The guest reads the postcard-framed
 block at `advice_start` and writes the state root, block hash and little-endian
 gas usage at `output_start`. The final eight output bytes hold the phase (1 decode,
 2 recover signers, 3 validate, 4 witness reveal, 5 post-state root, 0 done).
-The panic and termination flags occupy the two words following the output region.
+After writing the validated output and clearing the phase word, the guest executes
+`jolt.success` (`0x0000305B`). A panic or an unexpected return from `guest_main` executes `ebreak`.
 
 The heap begins above the stack. The allocator reserves space
 from this arena until the guest exits. It can resize the most recent allocation
 in place and does not reclaim freed blocks. If an allocation does not fit,
-the allocator returns null. Infallible allocations then set the panic and
-termination flags through the allocation-error handler.
+the allocator returns null. An infallible allocation that exhausts the heap reaches the panic handler.
 
 Build with the pinned toolchain in `rust-toolchain.toml` and its `rust-src`
 component. The signature backend also needs Clang with RISC-V target support

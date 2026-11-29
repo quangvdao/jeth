@@ -18,8 +18,6 @@ const _: () = assert!(
     "block output needs room for root, hash, gas and phase"
 );
 const PHASE: usize = OUTPUT_START + OUTPUT_SIZE - size_of::<u64>();
-const PANIC: usize = OUTPUT_START + OUTPUT_SIZE;
-const TERMINATION: usize = PANIC + 8;
 extern "C" {
     // The linker supplies the base and the runtime maps this writable region.
     static mut __stack_top: [MaybeUninit<u8>; HEAP_CAPACITY];
@@ -38,6 +36,7 @@ global_asm!(
     "andi sp, sp, -16",
     "lla gp, __global_pointer$",
     "call guest_main",
+    "ebreak",
     "1: jal zero, 1b",
 );
 
@@ -57,7 +56,7 @@ extern "C" fn guest_main() -> ! {
     let recovered = recover_block(input.block, input.signers).expect("signatures");
     phase(3);
     let result = validate_recovered(recovered, input.witness).expect("state root and consensus");
-    // SAFETY: the host reserves space for the output and its two control words.
+    // SAFETY: the host reserves space for the output.
     unsafe {
         for (i, byte) in expected_root
             .iter()
@@ -68,9 +67,10 @@ extern "C" fn guest_main() -> ! {
         }
         write_volatile((OUTPUT_START + 64) as *mut u64, result.gas_used);
         phase(0);
-        write_volatile(TERMINATION as *mut u64, 1);
     }
-    stall()
+    // SAFETY: the verified-output path terminates at jolt.success.
+    unsafe { asm!(".insn i 0x5b, 3, x0, x0, 0", options(nomem, nostack)) };
+    loop {}
 }
 fn phase(id: u64) {
     // SAFETY: the final output word is reserved for phase transitions.
@@ -98,20 +98,11 @@ unsafe impl Impl for SingleHart {
     unsafe fn acquire() -> RawRestoreState {}
     unsafe fn release(_: RawRestoreState) {}
 }
-fn stall() -> ! {
-    loop {
-        // SAFETY: the self branch has no memory or stack effects.
-        unsafe { asm!("2: jal zero, 2b", options(nomem, nostack)) };
-    }
-}
 #[panic_handler]
 fn panic(_info: &PanicInfo<'_>) -> ! {
-    // SAFETY: these control words belong to the harness's I/O aperture.
-    unsafe {
-        write_volatile(PANIC as *mut u64, 1);
-        write_volatile(TERMINATION as *mut u64, 1);
-    }
-    stall()
+    // SAFETY: ebreak signals guest failure.
+    unsafe { asm!("ebreak", options(nomem, nostack)) };
+    loop {}
 }
 #[alloc_error_handler]
 fn allocation_error(_layout: Layout) -> ! {
