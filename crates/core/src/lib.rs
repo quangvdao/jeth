@@ -156,9 +156,9 @@ pub fn validate_mainnet(input: BlockInput) -> Result<ValidationResult, Stateless
     let chain_spec = Arc::new(mainnet_spec());
     let evm_config = EthEvmConfig::new(chain_spec.clone());
 
-    let output = stateless::stateless_validation_with_trie::<Trie, _, _>(
-        input.block,
-        input.signers,
+    let recovered = recover_block(input.block, input.signers)?;
+    let output = stateless::stateless_validation_recovered_with_trie::<Trie, _, _>(
+        recovered,
         input.witness,
         chain_spec,
         evm_config,

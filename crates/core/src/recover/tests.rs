@@ -202,8 +202,7 @@ fn tx_sender_rejects_wrong_key_count() {
 /// Both recovery-id candidates verify the compact signature, so only the signed
 /// parity selects the sender. The other candidate is derived here from the same
 /// signature and digest; the corrected check must reject it as signer advice.
-#[test]
-fn tx_sender_rejects_compact_valid_wrong_key() {
+fn check_compact_valid_wrong_keys(check: impl Fn(TransactionSigned, UncompressedPublicKey)) {
     use k256::ecdsa::{
         signature::hazmat::PrehashVerifier, RecoveryId, Signature as EcdsaSignature, VerifyingKey,
     };
@@ -232,9 +231,31 @@ fn tx_sender_rejects_compact_valid_wrong_key() {
             verify_and_compute_sender(&vector.signer(), &tx, true).unwrap(),
             vector.sender
         );
+        check(tx, UncompressedPublicKey(other_key));
+    }
+}
+
+#[test]
+fn tx_sender_rejects_compact_valid_wrong_key() {
+    check_compact_valid_wrong_keys(|tx, key| {
         assert!(matches!(
-            verify_and_compute_sender(&UncompressedPublicKey(other_key), &tx, true),
+            verify_and_compute_sender(&key, &tx, true),
             Err(StatelessValidationError::SignerRecovery)
         ));
-    }
+    });
+}
+
+#[test]
+fn native_validation_rejects_compact_valid_wrong_key() {
+    check_compact_valid_wrong_keys(|tx, key| {
+        let input = crate::BlockInput {
+            block: block(12_965_000, vec![tx]),
+            signers: vec![key],
+            witness: Default::default(),
+        };
+        assert!(matches!(
+            crate::validate_mainnet(input),
+            Err(StatelessValidationError::SignerRecovery)
+        ));
+    });
 }
