@@ -127,9 +127,9 @@ pub type EthEvmConfig = reth_evm_ethereum::EthEvmConfig<ChainSpec, EthEvmFactory
 pub struct BlockInput {
     #[serde(with = "rlp_block")]
     pub block: Block,
-    /// Host-recovered uncompressed secp256k1 public key per transaction (tx order).
-    /// The guest *verifies* each tx signature against these instead of running
-    /// in-guest ecrecover — same soundness, cheaper.
+    /// One untrusted uncompressed SEC1 secp256k1 public key per transaction, in block order.
+    /// In the portable guest, each key's address must match the sender recovered
+    /// with the transaction's signed parity. The inline guest batches these recovery checks.
     pub signers: Vec<UncompressedPublicKey>,
     pub witness: ExecutionWitness,
 }
