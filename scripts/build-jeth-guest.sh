@@ -27,6 +27,10 @@ fi
 
 layout=$2
 output=$3
+if [[ -e $output && $output -ef $layout ]]; then
+    printf 'OUTPUT_ELF %s is the layout file\n' "$output" >&2
+    exit 2
+fi
 rm -f -- "$output"
 if [[ ! -f $layout || ! -r $layout ]]; then
     printf 'Cannot read layout file %s\n' "$layout" >&2
