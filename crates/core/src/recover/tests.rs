@@ -198,3 +198,43 @@ fn tx_sender_rejects_wrong_key_count() {
         ));
     }
 }
+
+/// Both recovery-id candidates verify the compact signature, so only the signed
+/// parity selects the sender. The other candidate is derived here from the same
+/// signature and digest; the corrected check must reject it as signer advice.
+#[test]
+fn tx_sender_rejects_compact_valid_wrong_key() {
+    use k256::ecdsa::{
+        signature::hazmat::PrehashVerifier, RecoveryId, Signature as EcdsaSignature, VerifyingKey,
+    };
+
+    for vector in [&EIP155, &RIGHT_VRS, &EIP1559] {
+        let tx = vector.transaction();
+        let signature = tx.signature();
+        let digest = tx.signature_hash();
+        let compact = EcdsaSignature::from_scalars(
+            signature.r().to_be_bytes::<32>(),
+            signature.s().to_be_bytes::<32>(),
+        )
+        .unwrap();
+
+        let other = VerifyingKey::recover_from_prehash(
+            digest.as_slice(),
+            &compact,
+            RecoveryId::new(!signature.v(), false),
+        )
+        .unwrap();
+        let other_key: [u8; 65] = other.to_sec1_point(false).as_bytes().try_into().unwrap();
+        assert_ne!(other_key, vector.key);
+        other.verify_prehash(digest.as_slice(), &compact).unwrap();
+
+        assert_eq!(
+            verify_and_compute_sender(&vector.signer(), &tx, true).unwrap(),
+            vector.sender
+        );
+        assert!(matches!(
+            verify_and_compute_sender(&UncompressedPublicKey(other_key), &tx, true),
+            Err(StatelessValidationError::SignerRecovery)
+        ));
+    }
+}
