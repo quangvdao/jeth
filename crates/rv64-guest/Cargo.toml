@@ -8,13 +8,13 @@ publish = false
 
 [features]
 custom0-keccak = ["dep:jeth-guest", "jeth-guest/custom0-keccak"]
-xbigint = ["dep:secp256k1-xbigint", "secp256k1-xbigint/xbigint", "dep:ark-ff", "ark-ff/xbigint-bn254"]
+xbigint = ["dep:secp256k1-xbigint", "secp256k1-xbigint/xbigint", "ark-ff/xbigint-bn254"]
 # Jump fusion in the vendored interpreter's run loop (see crates/guest/Cargo.toml).
 # It needs one copy of each compared handler, which build.sh checks in the ELF.
 push-jump-fusion = ["revm-interpreter/push-jump-fusion"]
 
 [dependencies]
-ark-ff = { version = "=0.5.0", default-features = false, optional = true }
+ark-ff = { version = "=0.5.0", default-features = false }
 ark-bls12-381 = { version = "=0.5.0", default-features = false, features = ["curve"] }
 ark-ec = { version = "=0.5.0", default-features = false }
 ark-serialize = { version = "=0.5.0", default-features = false }
