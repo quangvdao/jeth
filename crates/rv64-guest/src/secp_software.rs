@@ -61,6 +61,16 @@ impl Crypto for SoftwareSecp {
         hash[..12].fill(0);
         Ok(hash.0)
     }
+
+    fn verify_kzg_proof(
+        &self,
+        z: &[u8; 32],
+        y: &[u8; 32],
+        commitment: &[u8; 48],
+        proof: &[u8; 48],
+    ) -> Result<(), PrecompileHalt> {
+        crate::kzg::verify(z, y, commitment, proof)
+    }
 }
 
 fn hash_key(key: &[u8; 65]) -> B256 {
