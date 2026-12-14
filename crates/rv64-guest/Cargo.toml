@@ -40,6 +40,7 @@ postcard = { version = "1.0.8", default-features = false }
 serde_json = "1"
 
 [patch.crates-io]
+revm-context-interface = { path = "../vendor/revm-context-interface" }
 revm-interpreter = { path = "../vendor/revm-interpreter" }
 revm-bytecode = { path = "../vendor/revm-bytecode" }
 alloy-eip7702 = { path = "../vendor/alloy-eip7702" }
