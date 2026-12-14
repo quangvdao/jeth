@@ -65,6 +65,14 @@ impl Crypto for BigintSecp {
         hash[..12].fill(0);
         Ok(hash.0)
     }
+
+    fn bn254_g1_add(&self, p1: &[u8], p2: &[u8]) -> Result<[u8; 64], PrecompileHalt> {
+        bn254_g1::add(p1, p2)
+    }
+
+    fn bn254_g1_mul(&self, point: &[u8], scalar: &[u8]) -> Result<[u8; 64], PrecompileHalt> {
+        bn254_g1::mul(point, scalar)
+    }
 }
 
 fn hash_key(key: &[u8; 65]) -> B256 {
@@ -270,5 +278,7 @@ mod bn254_bigint_field_test;
 #[cfg(test)]
 #[path = "bn254_tests.rs"]
 mod bn254_tests;
+#[path = "bn254_g1.rs"]
+mod bn254_g1;
 #[path = "p256_bigint.rs"]
 mod p256_bigint;
