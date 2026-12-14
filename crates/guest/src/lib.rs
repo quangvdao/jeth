@@ -15,27 +15,16 @@
 
 extern crate alloc;
 
-#[cfg(all(feature = "custom0-keccak", feature = "jolt-runtime"))]
-compile_error!("custom0-keccak requires --no-default-features and cannot use jolt-runtime");
-#[cfg(all(feature = "custom0-keccak", not(target_arch = "riscv64")))]
-compile_error!("custom0-keccak requires a riscv64 target");
-
 // Guest-only shims. Their native differential tests live in the standalone
 // `native-tests` crate (`cargo test --manifest-path
 // crates/guest/native-tests/Cargo.toml`), which includes these files by path.
-#[cfg(any(
-    feature = "guest",
-    all(feature = "custom0-keccak", target_arch = "riscv64")
-))]
+#[cfg(feature = "guest")]
 mod keccak;
 #[cfg(all(feature = "guest", feature = "keccak-cache"))]
 mod keccak_cache;
 #[cfg(feature = "guest")]
 mod mem;
-#[cfg(any(
-    feature = "guest",
-    all(feature = "custom0-keccak", target_arch = "riscv64")
-))]
+#[cfg(feature = "guest")]
 mod word;
 
 #[cfg(feature = "jolt-runtime")]
@@ -207,7 +196,7 @@ pub static mut KECCAK_PERMS: u64 = 0;
 pub static mut KECCAK_UNALIGNED: u64 = 0;
 
 /// alloy-primitives (feature "native-keccak") declares this extern and calls it
-/// for every keccak256. Selects the configured Keccak-f[1600] instruction encoding;
+/// for every keccak256. Routes to the Jolt Keccak-f[1600] inlines (opcode 0x0B);
 /// the word-wise sponge driver lives in `keccak.rs`. With `keccak-cache`, a 32-
 /// or 64-byte input is looked up in `keccak_cache.rs` first and hashed only on
 /// a miss.
@@ -217,10 +206,7 @@ pub static mut KECCAK_UNALIGNED: u64 = 0;
 /// neighbourhood; inlined into a caller whose surrounding stores LTO can see,
 /// that RMW would become a fusion candidate instead of the volatile sequence
 /// the containing-word argument in `keccak.rs` is made for.
-#[cfg(any(
-    feature = "guest",
-    all(feature = "custom0-keccak", target_arch = "riscv64")
-))]
+#[cfg(feature = "guest")]
 #[no_mangle]
 #[inline(never)]
 pub unsafe extern "C" fn native_keccak256(bytes: *const u8, len: usize, output: *mut u8) {
@@ -256,10 +242,7 @@ pub unsafe extern "C" fn native_keccak256(bytes: *const u8, len: usize, output: 
     keccak_uncached(bytes, len, output);
 }
 
-#[cfg(any(
-    feature = "guest",
-    all(feature = "custom0-keccak", target_arch = "riscv64")
-))]
+#[cfg(feature = "guest")]
 #[inline(always)]
 unsafe fn keccak_uncached(bytes: *const u8, len: usize, output: *mut u8) {
     #[cfg(all(feature = "guest", feature = "keccak-census"))]

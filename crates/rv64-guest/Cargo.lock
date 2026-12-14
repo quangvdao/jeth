@@ -1093,8 +1093,8 @@ dependencies = [
  "ark-serialize",
  "critical-section",
  "jeth-core",
- "jeth-guest",
  "k256",
+ "keccak",
  "p256",
  "postcard",
  "revm-interpreter",
@@ -1513,16 +1513,6 @@ dependencies = [
  "stateless",
  "tries",
  "zeth-mpt",
-]
-
-[[package]]
-name = "jeth-guest"
-version = "0.1.0"
-dependencies = [
- "alloy-primitives",
- "critical-section",
- "jeth-core",
- "revm-interpreter",
 ]
 
 [[package]]

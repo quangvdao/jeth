@@ -8,8 +8,6 @@ use core::{
 };
 use critical_section::{Impl, RawRestoreState};
 use jeth_core::{decode_container, recover_block, validate_recovered};
-#[cfg(feature = "custom0-keccak")]
-use jeth_guest as _;
 
 include!(concat!(env!("OUT_DIR"), "/block_layout.rs"));
 

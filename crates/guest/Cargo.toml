@@ -29,8 +29,6 @@ default = ["keccak-census", "jolt-runtime", "push-jump-fusion"]
 guest = ["jeth-core/code-library", "jolt-runtime"]
 # Portable library entry point; select with --no-default-features.
 portable = ["jeth-core/portable", "jeth-core/code-library"]
-# custom-0 words 0xc200000b / 0xc200100b; state in a0, message in a1.
-custom0-keccak = ["portable", "alloy-primitives/native-keccak"]
 # The Jolt guest's runtime and inlines. `revm-interpreter/bigint-inline` routes
 # EVM MULMOD through the `jeth_mul_mod` hook in jeth-core's `bigint.rs`;
 # `revm-interpreter/jolt-byte-swap` lowers `bswap64` to Jolt's VirtualRev8W.
