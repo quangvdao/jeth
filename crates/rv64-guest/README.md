@@ -40,4 +40,4 @@ To run secp256k1 recovery and verification on the custom-0 Xbigint instructions,
 
 Every build checks the KZG point evaluation (`0x0a`) in `src/crypto/kzg.rs` as e(C − [y]G1 + [z]π, −G2) · e(π, [τ]G2) = 1, so both G2 arguments are fixed and prepared once per run.
 
-`just rv64-guest` at the repository root runs the host tests of the guest and of `secp256k1-xbigint`, then builds both ELFs. It needs `JETH_GUEST_LAYOUT` (or `JETH_GUEST_LAYOUT_FILE`) and the LLVM tools above.
+`just rv64-guest` at the repository root runs the host tests of the guest and of `secp256k1-xbigint`, then builds the default ELF and the `--custom0-keccak --xbigint` ELF that binary Jolt runs. It needs `JETH_GUEST_LAYOUT` (or `JETH_GUEST_LAYOUT_FILE`) and the LLVM tools above.

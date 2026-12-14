@@ -60,7 +60,8 @@ cycles *args:
     cargo run -q --message-format=short --release -p jeth-host -- cycles run "$@"
 
 # The rv64 guest as CI checks it: host tests of its secp256k1 crate and of the guest with and
-# without Xbigint, then both riscv64 ELFs. Both crates are workspaces of their own.
+# without Xbigint, then the default ELF and the one binary Jolt runs. Both crates are
+# workspaces of their own.
 rv64-guest:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -70,4 +71,4 @@ rv64-guest:
     cargo +1.99.1 test --locked -q --manifest-path crates/rv64-guest/Cargo.toml --features xbigint,push-jump-fusion
     mkdir -p "$CARGO_TARGET_DIR/elf"
     crates/rv64-guest/build.sh "$CARGO_TARGET_DIR/elf/guest"
-    crates/rv64-guest/build.sh --xbigint "$CARGO_TARGET_DIR/elf/guest-xbigint"
+    crates/rv64-guest/build.sh --custom0-keccak --xbigint "$CARGO_TARGET_DIR/elf/guest-xbigint"
