@@ -58,3 +58,16 @@ jeth *args:
 # Expanded-cycle counts over the frozen block set, e.g. `just cycles --tree ../other-checkout`.
 cycles *args:
     cargo run -q --message-format=short --release -p jeth-host -- cycles run "$@"
+
+# The rv64 guest as CI checks it: host tests of its secp256k1 crate and of the guest with and
+# without Xbigint, then both riscv64 ELFs. Both crates are workspaces of their own.
+rv64-guest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/crates/rv64-guest/target}
+    cargo +1.99.1 test --locked -q --manifest-path crates/vendor/secp256k1-xbigint/Cargo.toml
+    cargo +1.99.1 test --locked -q --manifest-path crates/rv64-guest/Cargo.toml
+    cargo +1.99.1 test --locked -q --manifest-path crates/rv64-guest/Cargo.toml --features xbigint,push-jump-fusion
+    mkdir -p "$CARGO_TARGET_DIR/elf"
+    crates/rv64-guest/build.sh "$CARGO_TARGET_DIR/elf/guest"
+    crates/rv64-guest/build.sh --xbigint "$CARGO_TARGET_DIR/elf/guest-xbigint"

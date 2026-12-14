@@ -43,11 +43,11 @@ fn scalar_bytes(s: Fr) -> [u8; 32] {
 
 fn random_fr(state: &mut u64) -> Fr {
     let mut bytes = [0; 32];
-    for chunk in bytes.chunks_exact_mut(8) {
+    for chunk in bytes.as_chunks_mut::<8>().0 {
         *state ^= *state << 13;
         *state ^= *state >> 7;
         *state ^= *state << 17;
-        chunk.copy_from_slice(&state.to_be_bytes());
+        *chunk = state.to_be_bytes();
     }
     Fr::from_be_bytes_mod_order(&bytes)
 }

@@ -9,3 +9,8 @@ publish = false
 [features]
 # On riscv64, run products and inverses on the Xbigint MULMOD and INVMOD words.
 xbigint = []
+
+[workspace]
+
+[dev-dependencies]
+num-bigint = { version = "=0.4.8", default-features = false }

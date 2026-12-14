@@ -117,6 +117,36 @@ jobs:
           cache-on-failure: true
       - run: cargo build --locked -q --message-format=short --manifest-path crates/native-advice/Cargo.toml
 
+  rv64-guest:
+    # crates/rv64-guest and crates/vendor/secp256k1-xbigint are workspaces of their own: no
+    # other job builds or tests them, and the guest's Xbigint words compile only into its
+    # riscv64 ELF. The layout is binary-jolt's `ethblock_memory` output; it places the link
+    # and does not change which code compiles.
+    name: rv64 guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      JETH_GUEST_LAYOUT: '{"advice_length":33554432,"advice_start":2080374784,"heap_capacity":1610612736,"output_size":80,"output_start":2113929216,"ram_start":2147483648,"stack_canary_size":128,"stack_size":33554432}'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        with:
+          toolchain: "1.99.1"
+          targets: riscv64imac-unknown-none-elf
+          components: rust-src
+      - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        with:
+          tool: just
+      - run: sudo apt-get update -q && sudo apt-get install -yq clang llvm
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            crates/rv64-guest
+            crates/vendor/secp256k1-xbigint
+          cache-on-failure: true
+      - run: just rv64-guest
+
   riscv64:
     # The riscv64-only containing-word accesses (inline-asm loads/stores) in the
     # vendored crates and the guest shims only compile for the guest arch: run
