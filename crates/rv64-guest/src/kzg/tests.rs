@@ -21,14 +21,20 @@ const PROOF: [u8; 48] = hex!(
     "a62ad71d14c5719385c0686f1871430475bf3a00f0aa3f7b8dd99a9abc2160744faf0070725e00b60ad9a026a15b1a8c"
 );
 
+/// Checks `verify` and every provider that forwards to it against REVM.
 fn same(z: &[u8; 32], y: &[u8; 32], commitment: &[u8; 48], proof: &[u8; 48]) -> bool {
-    let ours = verify(z, y, commitment, proof);
+    let stock = Stock.verify_kzg_proof(z, y, commitment, proof);
+    let context = format!("{z:02x?} {y:02x?} {commitment:02x?} {proof:02x?}");
+    assert_eq!(verify(z, y, commitment, proof), stock, "{context}");
+    let software = crate::secp_software::SoftwareSecp.verify_kzg_proof(z, y, commitment, proof);
+    assert_eq!(software, stock, "{context}");
+    #[cfg(feature = "xbigint")]
     assert_eq!(
-        ours,
-        Stock.verify_kzg_proof(z, y, commitment, proof),
-        "{z:02x?} {y:02x?} {commitment:02x?} {proof:02x?}"
+        crate::secp_bigint::BigintSecp.verify_kzg_proof(z, y, commitment, proof),
+        stock,
+        "{context}"
     );
-    ours.is_ok()
+    stock.is_ok()
 }
 
 fn compress(p: G1Affine) -> [u8; 48] {
@@ -77,11 +83,16 @@ fn valid_proofs_match_arkworks() {
             &compress((g * b).into_affine()),
             &infinity
         ));
-        // Wrong values fail.
         let wrong = scalar_bytes(y * a + b + Fr::from(1u8));
         assert!(!same(&Z, &wrong, &compress(c2), &compress(pi2)));
         let z_wrong = scalar_bytes(random_fr(&mut state));
         assert!(!same(&z_wrong, &y2, &compress(c2), &compress(pi2)));
+    }
+    // `C + [Z − z]π` opens to `y` at `z` with the same proof.
+    let z_fixed = Fr::from_be_bytes_mod_order(&Z);
+    for z in [[0; 32], scalar_bytes(Fr::from(1u8)), [0x35; 32]] {
+        let shifted = (c + pi * (z_fixed - Fr::from_be_bytes_mod_order(&z))).into_affine();
+        assert!(same(&z, &Y, &compress(shifted), &PROOF));
     }
 }
 
@@ -100,7 +111,6 @@ fn invalid_inputs_match_arkworks() {
     );
     assert!(!same(&[0; 32], &modulus, &infinity, &infinity));
     assert!(same(&[0; 32], &[0; 32], &infinity, &infinity));
-    let mut state = 0x0bad_5eed_0bad_5eed;
     for i in 0..48 {
         for flip in [0x01, 0x80, 0x40, 0x20] {
             let mut c = COMMITMENT;
@@ -110,9 +120,5 @@ fn invalid_inputs_match_arkworks() {
             p[i] ^= flip;
             same(&Z, &Y, &COMMITMENT, &p);
         }
-    }
-    for _ in 0..16 {
-        let z = scalar_bytes(random_fr(&mut state));
-        same(&z, &Y, &COMMITMENT, &PROOF);
     }
 }

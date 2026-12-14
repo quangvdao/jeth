@@ -13,7 +13,7 @@ use secp256k1_xbigint::{recover_sec1, verify_sec1, Native};
 // secp256k1 field and group order. The library rejects every input that the
 // software provider rejects, and it never inverts zero.
 #[derive(Debug)]
-struct BigintSecp;
+pub(crate) struct BigintSecp;
 
 #[cfg(target_arch = "riscv64")]
 pub(crate) fn install() {
@@ -135,7 +135,7 @@ mod tests {
 
     // Both providers must give the same result on every entry point, including failures.
     fn assert_same(signature: &[u8; 64], recid: u8, msg: &[u8; 32], key: &[u8; 65]) {
-        let ecrecover = |p: &dyn Crypto| p.secp256k1_ecrecover(signature, recid, msg).ok();
+        let ecrecover = |p: &dyn Crypto| p.secp256k1_ecrecover(signature, recid, msg);
         assert_eq!(ecrecover(&BigintSecp), ecrecover(&SoftwareSecp));
         let mut alloy = [0; 65];
         alloy[..64].copy_from_slice(signature);
