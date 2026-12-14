@@ -213,9 +213,7 @@ fn split(k: &U256) -> [i128; 2] {
     let k1 = low
         .wrapping_sub(c1.wrapping_mul(A1))
         .wrapping_sub(c2.wrapping_mul(A2));
-    let k2 = c1
-        .wrapping_mul(MINUS_B1)
-        .wrapping_sub(c2.wrapping_mul(B2));
+    let k2 = c1.wrapping_mul(MINUS_B1).wrapping_sub(c2.wrapping_mul(B2));
     [k1 as i128, k2 as i128]
 }
 
@@ -396,7 +394,11 @@ fn invmod(b: &U256) -> U256 {
 fn mulmod(a: &U256, b: &U256) -> U256 {
     use alloy_primitives::U256 as Wide;
     let q = Wide::from_limbs(Q.0);
-    U256(*Wide::from_limbs(a.0).mul_mod(Wide::from_limbs(b.0), q).as_limbs())
+    U256(
+        *Wide::from_limbs(a.0)
+            .mul_mod(Wide::from_limbs(b.0), q)
+            .as_limbs(),
+    )
 }
 
 #[cfg(not(target_arch = "riscv64"))]

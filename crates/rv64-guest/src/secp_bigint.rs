@@ -285,10 +285,10 @@ mod p256_dispatch_tests {
 #[cfg(test)]
 #[path = "bn254_bigint_field_test.rs"]
 mod bn254_bigint_field_test;
+#[path = "bn254_g1.rs"]
+mod bn254_g1;
 #[cfg(test)]
 #[path = "bn254_tests.rs"]
 mod bn254_tests;
-#[path = "bn254_g1.rs"]
-mod bn254_g1;
 #[path = "p256_bigint.rs"]
 mod p256_bigint;

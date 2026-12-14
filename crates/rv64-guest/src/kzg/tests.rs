@@ -71,7 +71,12 @@ fn valid_proofs_match_arkworks() {
         let z = scalar_bytes(random_fr(&mut state));
         let constant = scalar_bytes(b);
         let infinity = compress(G1Affine::zero());
-        assert!(same(&z, &constant, &compress((g * b).into_affine()), &infinity));
+        assert!(same(
+            &z,
+            &constant,
+            &compress((g * b).into_affine()),
+            &infinity
+        ));
         // Wrong values fail.
         let wrong = scalar_bytes(y * a + b + Fr::from(1u8));
         assert!(!same(&Z, &wrong, &compress(c2), &compress(pi2)));

@@ -46,7 +46,11 @@ fn same_add(p1: &[u8], p2: &[u8]) -> Result<[u8; 64], PrecompileHalt> {
 
 fn same_mul(point: &[u8], scalar: &[u8]) -> Result<[u8; 64], PrecompileHalt> {
     let ours = mul(point, scalar);
-    assert_eq!(ours, Stock.bn254_g1_mul(point, scalar), "mul {point:02x?} {scalar:02x?}");
+    assert_eq!(
+        ours,
+        Stock.bn254_g1_mul(point, scalar),
+        "mul {point:02x?} {scalar:02x?}"
+    );
     ours
 }
 

@@ -63,10 +63,8 @@ fn verify_bool(z: &[u8; 32], y: &[u8; 32], commitment: &[u8; 48], proof: &[u8; 4
     let lhs = commitment.into_group() + g1::Config::glv_mul_affine(proof, z)
         - g1::Config::glv_mul_projective(G1Projective::generator(), y);
     let [neg_g2, tau_g2] = prepared();
-    let f = Bls12_381::multi_miller_loop(
-        [lhs.into_affine(), proof],
-        [neg_g2.clone(), tau_g2.clone()],
-    );
+    let f =
+        Bls12_381::multi_miller_loop([lhs.into_affine(), proof], [neg_g2.clone(), tau_g2.clone()]);
     Bls12_381::final_exponentiation(f).is_some_and(|out| out.0.is_one())
 }
 
