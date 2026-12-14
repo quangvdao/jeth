@@ -15,6 +15,8 @@ from this arena until the guest exits. It can resize the most recent allocation
 in place and does not reclaim freed blocks. If an allocation does not fit,
 the allocator returns null. An infallible allocation that exhausts the heap reaches the panic handler.
 
+`src/mem.rs` defines `memcpy`, `memmove`, `memset`, `memcmp` and `bcmp` on unaligned 8-byte words, which the build's Zicclsm target (`+unaligned-scalar-mem`) runs as one row each. They replace the byte loops of `compiler_builtins`.
+
 Build with the pinned toolchain in `rust-toolchain.toml` and its `rust-src`
 component. The signature backend also needs Clang with RISC-V target support
 and `llvm-ar` to archive the guest objects, and `build.sh` runs `llvm-nm` (or

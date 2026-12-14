@@ -10,6 +10,10 @@ mod block_allocator;
 extern crate alloc;
 #[cfg(any(target_arch = "riscv64", test))]
 mod crypto;
+#[cfg(any(target_arch = "riscv64", test))]
+mod mem;
+#[cfg(any(target_arch = "riscv64", test))]
+mod word;
 
 #[cfg(not(target_arch = "riscv64"))]
 fn main() {}
