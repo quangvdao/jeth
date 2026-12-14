@@ -1,0 +1,123 @@
+name: Cycles
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Full commit SHA to compare against the selected ref
+        required: true
+        type: string
+
+concurrency:
+  group: cycles-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cycles:
+    name: expanded cycles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+      BASE_SHA: ${{ inputs.base_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve pinned Jolt revisions
+        id: jolt
+        shell: bash
+        run: |
+          revision() {
+            local pin
+            pin=$(sed -nE 's/^tracer = .*rev = "([0-9a-f]+)".*/\1/p')
+            if [[ -z "$pin" ]]; then
+              echo "Cargo.toml does not pin a tracer revision" >&2
+              return 1
+            fi
+            printf '%s\n' "$pin"
+          }
+          head=$(revision < Cargo.toml)
+          base=
+          key=$head
+          if [[ -n "$BASE_SHA" ]]; then
+            if [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "base_sha must be a full commit SHA" >&2
+              exit 1
+            fi
+            git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            base=$(git show "$BASE_SHA:Cargo.toml" | revision)
+            if [[ "$base" != "$head" ]]; then
+              key=$head-$base
+            fi
+          fi
+          {
+            echo "head=$head"
+            echo "base=$base"
+            echo "key=$key"
+          } >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master 2026-10-16
+        with:
+          toolchain: "1.95"
+          targets: riscv64imac-unknown-none-elf
+          components: rust-src
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/jolt-cli
+          key: jolt-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.jolt.outputs.key }}
+      - name: Install the Jolt CLI at each pinned rev
+        env:
+          REVS: ${{ steps.jolt.outputs.head }} ${{ steps.jolt.outputs.base }}
+        run: |
+          for rev in $REVS; do
+            [ -x "$HOME/jolt-cli/$rev/bin/jolt" ] ||
+              cargo install --locked --git https://github.com/a16z/jolt --rev "$rev" --root "$HOME/jolt-cli/$rev" jolt
+          done
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+          save-if: ${{ github.event_name == 'push' }}
+
+      # The harness binary is copied out of target/ so that it survives the switch
+      # to the base commit, which may predate the harness.
+      - name: Measure this commit
+        env:
+          JOLT_REV: ${{ steps.jolt.outputs.head }}
+        run: |
+          cargo build --locked --release -p jeth-host
+          cp target/release/jeth "$RUNNER_TEMP/jeth-cycles"
+          JOLT_PATH="$HOME/jolt-cli/$JOLT_REV/bin/jolt" "$RUNNER_TEMP/jeth-cycles" cycles run \
+            --tree . --repo "$GITHUB_REPOSITORY" --jobs "$(nproc)" --out "$RUNNER_TEMP/cycles/head"
+      # Both sides build at the same path, one after the other: the checkout path
+      # alone changes the guest ELF, which embeds absolute source paths, and can
+      # change the row count.
+      - name: Measure the base commit
+        if: inputs.base_sha != ''
+        env:
+          JOLT_REV: ${{ steps.jolt.outputs.base }}
+        run: |
+          git switch --detach "$BASE_SHA"
+          JOLT_PATH="$HOME/jolt-cli/$JOLT_REV/bin/jolt" "$RUNNER_TEMP/jeth-cycles" cycles run \
+            --tree . --repo "$GITHUB_REPOSITORY" --jobs "$(nproc)" --out "$RUNNER_TEMP/cycles/base"
+
+      - name: Summary
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/cycles"
+          if [ -f "$out/base/cycles.json" ] && [ -f "$out/head/cycles.json" ]; then
+            "$RUNNER_TEMP/jeth-cycles" cycles compare "$out/base/cycles.json" "$out/head/cycles.json" >> "$GITHUB_STEP_SUMMARY"
+          elif [ -f "$out/head/cycles.md" ]; then
+            cat "$out/head/cycles.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cycles
+          path: |
+            ${{ runner.temp }}/cycles/*/cycles.json
+            ${{ runner.temp }}/cycles/*/cycles.md
+            ${{ runner.temp }}/cycles/*/*/trace.log
+          if-no-files-found: ignore
