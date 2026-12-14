@@ -79,16 +79,17 @@ pub struct WitnessResolver {
     /// Node-kind memo: 2-bit [`NodeKind`] per entry (0 = not yet validated).
     /// Walked entries get a full `Node::decode`-parity scan exactly once.
     kinds: Vec<u64>,
-    /// Pass-1 / native digest→slot index. `BTreeMap` by the seed-chain rule:
-    /// a pass-1-only foldhash map would perturb the global per-hasher seed
-    /// chain relative to the proven ELF. Never built in the proven ELF.
+    /// Digest→slot index for builds without slot advice: `(first digest
+    /// limb, slot)` in sorted order. No foldhash map: one would perturb the
+    /// global per-hasher seed chain relative to the proven ELF. Binary search
+    /// keeps lookups logarithmic even when witness digests share low bits.
     #[cfg(any(
         feature = "portable",
         not(feature = "advice-tape"),
         feature = "compute_advice",
         not(target_arch = "riscv64")
     ))]
-    index: alloc::collections::BTreeMap<B256, u32>,
+    index: Vec<(u64, u32)>,
 }
 
 impl WitnessResolver {
@@ -121,6 +122,27 @@ impl WitnessResolver {
             }
             None => verified.resize(n, [0u64; 4]),
         }
+        // The index needs every digest, so record them as verified here and
+        // `verify_slot` never hashes a node twice.
+        #[cfg(any(
+            feature = "portable",
+            not(feature = "advice-tape"),
+            feature = "compute_advice",
+            not(target_arch = "riscv64")
+        ))]
+        let index = {
+            if trusted_digests.is_none() {
+                for (limbs, rlp) in verified.iter_mut().zip(witness_state) {
+                    *limbs = le_words_32(keccak256(rlp).as_slice());
+                }
+                verified_set.fill(u64::MAX);
+            }
+            let mut index: Vec<(u64, u32)> = (0..n as u32)
+                .map(|slot| (verified[slot as usize][0], slot))
+                .collect();
+            index.sort_unstable();
+            index
+        };
         Self {
             witness: witness_state.to_vec(),
             verified,
@@ -132,11 +154,7 @@ impl WitnessResolver {
                 feature = "compute_advice",
                 not(target_arch = "riscv64")
             ))]
-            index: witness_state
-                .iter()
-                .enumerate()
-                .map(|(i, rlp)| (keccak256(rlp), i as u32))
-                .collect(),
+            index,
         }
     }
 
@@ -149,10 +167,19 @@ impl WitnessResolver {
     ))]
     #[inline]
     fn slot_impl(&self, digest: &B256) -> u64 {
-        match self.index.get(digest) {
-            Some(&i) => u64::from(i) + 1,
-            None => 0,
+        let want = le_words_32(digest.as_slice());
+        let start = self.index.partition_point(|&(key, _)| key < want[0]);
+        // Duplicate witness entries resolve to the last slot.
+        let mut hint = 0;
+        for &(key, slot) in &self.index[start..] {
+            if key != want[0] {
+                break;
+            }
+            if words_eq(&self.verified[slot as usize], &want) {
+                hint = u64::from(slot) + 1;
+            }
         }
+        hint
     }
 
     #[inline(always)]
