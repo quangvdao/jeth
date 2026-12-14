@@ -168,41 +168,6 @@ pub(super) fn sub_p(a: &U256, b: &U256) -> U256 {
     }
 }
 
-/// `low + high·2^256 mod P` for `high ≤ 3`, since `2^256 ≡ C`.
-pub(super) fn fold_p(low: &U256, high: u64) -> U256 {
-    let (sum, carry) = add4(low, &U256([high * C, 0, 0, 0]));
-    if carry {
-        // `sum < high·C`, so `sum + C < 4·C` is already below `P`.
-        add4(&sum, &U256([C, 0, 0, 0])).0
-    } else {
-        canonical_p(&sum)
-    }
-}
-
-/// `a·2^k` for `0 < k < 64`, as its low 256 bits and the bits above them.
-pub(super) fn shift_left(a: &U256, k: u32) -> (U256, u64) {
-    let low = U256([
-        a[0] << k,
-        a[1] << k | a[0] >> (64 - k),
-        a[2] << k | a[1] >> (64 - k),
-        a[3] << k | a[2] >> (64 - k),
-    ]);
-    (low, a[3] >> (64 - k))
-}
-
-/// `3·a mod P` for `a < P`, as `a + 2·a`.
-pub(super) fn triple_p(a: &U256) -> U256 {
-    let (double, high) = shift_left(a, 1);
-    let (low, carry) = add4(a, &double);
-    fold_p(&low, high + u64::from(carry))
-}
-
-/// `4·a mod P` for `a < P`.
-pub(super) fn quadruple_p(a: &U256) -> U256 {
-    let (low, high) = shift_left(a, 2);
-    fold_p(&low, high)
-}
-
 pub(super) fn mul_wide(a: &U256, b: &U256) -> [u64; 8] {
     let mut product = [0; 8];
     for i in 0..4 {
@@ -331,8 +296,6 @@ mod tests {
         let values = values();
         assert!(values.iter().all(|value| big(value) < p));
         for a in &values {
-            assert_eq!(big(&triple_p(a)), big(a) * 3_u32 % &p, "{a:?}");
-            assert_eq!(big(&quadruple_p(a)), big(a) * 4_u32 % &p, "{a:?}");
             for b in &values {
                 assert_eq!(big(&add_p(a, b)), (big(a) + big(b)) % &p, "{a:?} {b:?}");
                 assert_eq!(

@@ -174,6 +174,38 @@ mod tests {
             assert_same(signature, *recid, msg, key);
         }
     }
+
+    #[test]
+    fn bigint_secp_matches_software_secp_on_random_signatures() {
+        let mut state = 0x243f_6a88_85a3_08d3_u64;
+        let mut word = || {
+            // splitmix64.
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        };
+        let mut bytes = || -> [u8; 32] {
+            core::array::from_fn::<_, 4, _>(|_| word().to_be_bytes())
+                .concat()
+                .try_into()
+                .unwrap()
+        };
+        for _ in 0..64 {
+            let Ok(signer) = SigningKey::from_slice(&bytes()) else {
+                continue;
+            };
+            let public = signer.verifying_key().to_encoded_point(false);
+            let public: [u8; 65] = public.as_bytes().try_into().unwrap();
+            let msg = bytes();
+            let (signature, id) = signer.sign_prehash_recoverable(&msg).unwrap();
+            let low: [u8; 64] = signature.to_bytes().into();
+            assert_same(&low, id.to_byte(), &msg, &public);
+            assert_same(&low, id.to_byte() ^ 1, &msg, &public);
+            assert_same(&low, id.to_byte(), &bytes(), &public);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,8 +1,13 @@
-//! The secp256k1 group: Jacobian arithmetic, GLV splitting, wNAF expansion and
+//! The secp256k1 group: affine arithmetic, GLV splitting, wNAF expansion and
 //! the interleaved double-scalar ladder shared by recovery and verification.
+//!
+//! Points stay affine because the Xbigint `INVMOD` costs one instruction, the
+//! same as `MULMOD`: a doubling costs one inverse and five products and an
+//! addition one inverse and three, against seven and eleven to sixteen
+//! products in Jacobian coordinates.
 
-use crate::arithmetic::{add_p, mul_shift_384, quadruple_p, sub4, sub_p, triple_p};
-use crate::{chain, square_times, Backend, Event, Modulus, Phase, Sign, N, ONE, U256, ZERO};
+use crate::arithmetic::{add_mod, add_p, mul_shift_384, sub4, sub_mod, sub_p};
+use crate::{chain, square_times, Backend, Event, Modulus, Phase, N, U256, ZERO};
 
 /// A cube root of unity mod `P`: `λ·(x, y) = (β·x, y)` for every point.
 const BETA: U256 = U256([
@@ -40,6 +45,16 @@ const G2: U256 = U256([
     0x6f54_7fa9_0abf_e4c4,
     0xe443_7ed6_010e_8828,
 ]);
+
+/// `3/2 mod P`, so that a doubling's slope `3x²/(2y)` costs products only.
+const THREE_HALVES: U256 = U256([
+    0xffff_ffff_7fff_fe19,
+    0xffff_ffff_ffff_ffff,
+    0xffff_ffff_ffff_ffff,
+    0x7fff_ffff_ffff_ffff,
+]);
+/// The curve constant `b` of `y² = x³ + b`.
+const B: U256 = U256([7, 0, 0, 0]);
 
 /// wNAF window width. Digits are odd and below `2^(W−1)` in magnitude.
 const W: usize = 5;
@@ -164,6 +179,7 @@ const G_ODD: [Affine; TABLE] = [
     ),
 ];
 
+/// A finite point. `None` stands for the point at infinity.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Affine {
     pub(crate) x: U256,
@@ -177,42 +193,6 @@ const fn affine(x: [u64; 4], y: [u64; 4]) -> Affine {
     }
 }
 
-/// `(X, Y, Z)` represents `(X/Z², Y/Z³)`; `Z = 0` is the point at infinity.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Jacobian {
-    pub(crate) x: U256,
-    pub(crate) y: U256,
-    pub(crate) z: U256,
-}
-
-impl Jacobian {
-    const INFINITY: Self = Self {
-        x: ONE,
-        y: ONE,
-        z: ZERO,
-    };
-
-    pub(crate) fn is_infinity(&self) -> bool {
-        self.z == ZERO
-    }
-}
-
-/// Jacobian points stored by coordinate, so that storing or reading one
-/// copies 32-byte values rather than a 96-byte point.
-struct Multiples {
-    x: [U256; TABLE],
-    y: [U256; TABLE],
-    z: [U256; TABLE],
-}
-
-impl Multiples {
-    fn set(&mut self, i: usize, point: &Jacobian) {
-        self.x[i] = point.x;
-        self.y[i] = point.y;
-        self.z[i] = point.z;
-    }
-}
-
 /// A GLV half `±magnitude` with `magnitude < 2^128`.
 #[derive(Clone, Copy, Debug)]
 struct Half {
@@ -221,55 +201,56 @@ struct Half {
 }
 
 /// Field and scalar operations on canonical values (below their modulus).
-/// Products go to the backend; additions, subtractions and small multiples
-/// outside an `fma` are software and reported as events.
+/// Products and inverses go to the backend; additions and subtractions are
+/// software and reported as events.
 pub(crate) struct Ctx<'a, B: Backend> {
     pub(crate) backend: &'a mut B,
 }
 
 impl<B: Backend> Ctx<'_, B> {
     /// `k_g·G + k_p·point` by an interleaved wNAF ladder over the GLV halves
-    /// of both scalars, or `None` when a split leaves the half range. Reports
-    /// the `Tables` and `Ladder` phases; the caller reports `Split`.
+    /// of both scalars. The outer `None` means a split left the half range,
+    /// the inner one the point at infinity. Reports the `Tables` and `Ladder`
+    /// phases; the caller reports `Split`.
     pub(crate) fn double_mul(
         &mut self,
         k_g: &U256,
         k_p: &U256,
         point: &Affine,
-    ) -> Option<Jacobian> {
+    ) -> Option<Option<Affine>> {
         let [k1, k2] = self.split(k_g)?;
         let [m1, m2] = self.split(k_p)?;
 
         self.phase(Phase::Tables);
         // `λ·(x, y) = (β·x, y)`, so the endomorphism tables hold only `x`.
         let g_lambda_x: [U256; TABLE] = core::array::from_fn(|i| self.fmul(&BETA, &G_ODD[i].x));
-        let r_odd = self.odd_multiples(point);
-        let r_lambda_x: [U256; TABLE] = core::array::from_fn(|i| self.fmul(&BETA, &r_odd.x[i]));
+        let Some(r_odd) = self.odd_multiples(point) else {
+            // `2·point = ∞` has no solution on a curve of odd order.
+            return Some(None);
+        };
+        let r_lambda_x: [U256; TABLE] = core::array::from_fn(|i| self.fmul(&BETA, &r_odd[i].x));
 
         self.phase(Phase::Ladder);
         let digits = [wnaf(k1), wnaf(k2), wnaf(m1), wnaf(m2)];
-        // The ladder updates `q` in place and borrows table coordinates: copying
-        // a 96-byte point compiles to a `memcpy` call.
-        let mut q = Jacobian::INFINITY;
+        // The accumulator is updated in place: moving a 96-byte `Option<Affine>`
+        // compiles to a `memcpy` call.
+        let mut q = Affine { x: ZERO, y: ZERO };
+        let mut finite = false;
         for i in (0..DIGITS).rev() {
-            self.double(&mut q);
+            if finite {
+                finite = self.double(&mut q);
+            }
             // The digits of `k1`, `k2`, `m1` and `m2` select multiples of `G`,
             // `λ·G`, `point` and `λ·point`.
             for (j, expansion) in digits.iter().enumerate() {
                 let Some((index, negative)) = digit(expansion[i]) else {
                     continue;
                 };
-                let (x, y, z) = if j < 2 {
-                    let point = &G_ODD[index];
-                    let x = if j == 0 { &point.x } else { &g_lambda_x[index] };
-                    (x, &point.y, None)
-                } else {
-                    let x = if j == 2 {
-                        &r_odd.x[index]
-                    } else {
-                        &r_lambda_x[index]
-                    };
-                    (x, &r_odd.y[index], Some(&r_odd.z[index]))
+                let (x, y) = match j {
+                    0 => (&G_ODD[index].x, &G_ODD[index].y),
+                    1 => (&g_lambda_x[index], &G_ODD[index].y),
+                    2 => (&r_odd[index].x, &r_odd[index].y),
+                    _ => (&r_lambda_x[index], &r_odd[index].y),
                 };
                 let negated;
                 let y = if negative {
@@ -278,13 +259,16 @@ impl<B: Backend> Ctx<'_, B> {
                 } else {
                     y
                 };
-                match z {
-                    None => self.add_mixed(&mut q, x, y),
-                    Some(z) => self.add(&mut q, x, y, z),
+                if finite {
+                    finite = self.add(&mut q, x, y);
+                } else {
+                    q.x = *x;
+                    q.y = *y;
+                    finite = true;
                 }
             }
         }
-        Some(q)
+        Some(finite.then_some(q))
     }
 
     pub(crate) fn phase(&mut self, phase: Phase) {
@@ -295,8 +279,8 @@ impl<B: Backend> Ctx<'_, B> {
         self.backend.mul(Modulus::Base, a, b)
     }
 
-    pub(crate) fn ffma(&mut self, signs: [Sign; 2], operands: [&U256; 5]) -> U256 {
-        self.backend.fma(Modulus::Base, signs, operands)
+    fn finv(&mut self, a: &U256) -> U256 {
+        self.backend.inv(Modulus::Base, a)
     }
 
     fn fadd(&mut self, a: &U256, b: &U256) -> U256 {
@@ -313,16 +297,11 @@ impl<B: Backend> Ctx<'_, B> {
         self.fsub(&ZERO, a)
     }
 
-    /// `3·a`, reported as one scaling.
-    fn ftriple(&mut self, a: &U256) -> U256 {
-        self.backend.observe(Event::Scale(Modulus::Base));
-        triple_p(a)
-    }
-
-    /// `4·a`, reported as one scaling.
-    fn fquadruple(&mut self, a: &U256) -> U256 {
-        self.backend.observe(Event::Scale(Modulus::Base));
-        quadruple_p(a)
+    /// `x³ + 7`.
+    pub(crate) fn curve_rhs(&mut self, x: &U256) -> U256 {
+        let x2 = self.fmul(x, x);
+        let x3 = self.fmul(&x2, x);
+        self.fadd(&x3, &B)
     }
 
     /// The square root `a^((P+1)/4)`, or `None` when `a` is not a square.
@@ -340,137 +319,77 @@ impl<B: Backend> Ctx<'_, B> {
     fn split(&mut self, k: &U256) -> Option<[Half; 2]> {
         let c1 = mul_shift_384(k, &G1);
         let c2 = mul_shift_384(k, &G2);
-        let plus = [Sign::Plus, Sign::Plus];
-        let k2 = self.backend.fma(
-            Modulus::Order,
-            plus,
-            [&c1, &MINUS_B1, &c2, &MINUS_B2, &ZERO],
+        let k2 = add_mod(
+            &self.backend.mul(Modulus::Order, &c1, &MINUS_B1),
+            &self.backend.mul(Modulus::Order, &c2, &MINUS_B2),
+            &N,
         );
-        let k1 = self.backend.fma(
-            Modulus::Order,
-            [Sign::Minus, Sign::Plus],
-            [k, &ONE, &k2, &LAMBDA, &ZERO],
-        );
+        let k2_lambda = self.backend.mul(Modulus::Order, &k2, &LAMBDA);
+        // `k < N`, so it is already canonical.
+        let k1 = sub_mod(k, &k2_lambda, &N);
         Some([half(&k1)?, half(&k2)?])
     }
 
-    /// `(2i + 1)·R` for `i < TABLE`.
-    fn odd_multiples(&mut self, point: &Affine) -> Multiples {
-        let mut table = Multiples {
-            x: [point.x; TABLE],
-            y: [point.y; TABLE],
-            z: [ONE; TABLE],
-        };
-        let mut double = Jacobian {
-            x: point.x,
-            y: point.y,
-            z: ONE,
-        };
-        self.double(&mut double);
-        let mut multiple = double;
-        self.add_mixed(&mut multiple, &point.x, &point.y);
-        table.set(1, &multiple);
-        for i in 2..TABLE {
-            self.add(&mut multiple, &double.x, &double.y, &double.z);
-            table.set(i, &multiple);
+    /// `(2i + 1)·point` for `i < TABLE`, or `None` when a multiple is the
+    /// point at infinity, which needs an even-order point.
+    fn odd_multiples(&mut self, point: &Affine) -> Option<[Affine; TABLE]> {
+        let mut double = *point;
+        if !self.double(&mut double) {
+            return None;
         }
-        table
-    }
-
-    /// Replaces `p` by `2·p` (`dbl-2009-l` for `a = 0` with `D = 4·X·Y²`):
-    /// seven products, two of them inside an `fma`.
-    fn double(&mut self, p: &mut Jacobian) {
-        if p.is_infinity() {
-            return;
-        }
-        let a = self.fmul(&p.x, &p.x);
-        let b = self.fmul(&p.y, &p.y);
-        let b4 = self.fquadruple(&b);
-        let d = self.fmul(&p.x, &b4);
-        let e = self.ftriple(&a);
-        // X3 = E² − 2D.
-        let minus = [Sign::Minus, Sign::Minus];
-        let x = self.ffma(minus, [&e, &e, &d, &ONE, &d]);
-        let b8 = self.fadd(&b4, &b4);
-        let c8 = self.fmul(&b, &b8);
-        let dx = self.fsub(&d, &x);
-        // Y3 = E·(D − X3) − 8C.
-        let y = self.ffma([Sign::Plus, Sign::Minus], [&e, &dx, &ZERO, &ZERO, &c8]);
-        let y2 = self.fadd(&p.y, &p.y);
-        p.z = self.fmul(&y2, &p.z);
-        p.x = x;
-        p.y = y;
-    }
-
-    /// Replaces `p` by `p + (x2, y2)` for an affine second point
-    /// (`madd-2004-hmv`): eleven products.
-    fn add_mixed(&mut self, p: &mut Jacobian, x2: &U256, y2: &U256) {
-        if p.is_infinity() {
-            p.x = *x2;
-            p.y = *y2;
-            p.z = ONE;
-            return;
-        }
-        let z1z1 = self.fmul(&p.z, &p.z);
-        let z1z1z1 = self.fmul(&z1z1, &p.z);
-        let u2 = self.fmul(x2, &z1z1);
-        let s2 = self.fmul(y2, &z1z1z1);
-        self.add_tail(p, None, &u2, &s2);
-    }
-
-    /// Replaces `p` by `p + (x2, y2, z2)` for a Jacobian second point
-    /// (`add-2007-bl` without the doubled `r`): sixteen products.
-    fn add(&mut self, p: &mut Jacobian, x2: &U256, y2: &U256, z2: &U256) {
-        if p.is_infinity() {
-            p.x = *x2;
-            p.y = *y2;
-            p.z = *z2;
-            return;
-        }
-        if *z2 == ZERO {
-            return;
-        }
-        let z1z1 = self.fmul(&p.z, &p.z);
-        let z2z2 = self.fmul(z2, z2);
-        let z1z1z1 = self.fmul(&z1z1, &p.z);
-        let z2z2z2 = self.fmul(&z2z2, z2);
-        let u1 = self.fmul(&p.x, &z2z2);
-        let u2 = self.fmul(x2, &z1z1);
-        let s1 = self.fmul(&p.y, &z2z2z2);
-        let s2 = self.fmul(y2, &z1z1z1);
-        let z1z2 = self.fmul(&p.z, z2);
-        self.add_tail(p, Some([&u1, &s1, &z1z2]), &u2, &s2);
-    }
-
-    /// The common end of both additions for `x1 = U1`, `y1 = S1`, `x2 = U2`,
-    /// `y2 = S2` on the common denominator `z`: seven products, three of them
-    /// inside an `fma`. `first` holds `[U1, S1, z]`, or `None` when they are
-    /// `p`'s own coordinates (an affine second point). The result replaces
-    /// `p` after the last read of `first`.
-    fn add_tail(&mut self, p: &mut Jacobian, first: Option<[&U256; 3]>, u2: &U256, s2: &U256) {
-        let [u1, s1, z] = first.unwrap_or([&p.x, &p.y, &p.z]);
-        let h = self.fsub(u2, u1);
-        let r = self.fsub(s2, s1);
-        if h == ZERO {
-            if r == ZERO {
-                self.double(p);
-            } else {
-                *p = Jacobian::INFINITY;
+        let mut table = [*point; TABLE];
+        for i in 1..TABLE {
+            table[i] = table[i - 1];
+            if !self.add(&mut table[i], &double.x, &double.y) {
+                return None;
             }
-            return;
         }
-        let hh = self.fmul(&h, &h);
-        let hhh = self.fmul(&hh, &h);
-        let v = self.fmul(u1, &hh);
-        let v2 = self.fadd(&v, &v);
-        // X3 = R² − H³ − 2V.
-        let x = self.ffma([Sign::Minus, Sign::Minus], [&r, &r, &hhh, &ONE, &v2]);
-        let vx = self.fsub(&v, &x);
-        // Y3 = R·(V − X3) − S1·H³.
-        let y = self.ffma([Sign::Minus, Sign::Plus], [&r, &vx, s1, &hhh, &ZERO]);
-        p.z = self.fmul(z, &h);
+        Some(table)
+    }
+
+    /// Replaces `p` by `2·p`, with slope `λ = (3/2)·x²/y`: one inverse and
+    /// five products. Returns `false` for the point at infinity, at `y = 0`,
+    /// which keeps zero away from the inverse; it does not occur on
+    /// secp256k1, whose order is odd.
+    fn double(&mut self, p: &mut Affine) -> bool {
+        if p.y == ZERO {
+            return false;
+        }
+        let xx = self.fmul(&p.x, &p.x);
+        let numerator = self.fmul(&xx, &THREE_HALVES);
+        let y_inv = self.finv(&p.y);
+        let slope = self.fmul(&numerator, &y_inv);
+        let x_other = p.x;
+        self.chord_end(&slope, p, &x_other);
+        true
+    }
+
+    /// Replaces `p` by `p + (x, y)`, with slope `λ = (y − y_p)/(x − x_p)`:
+    /// one inverse and three products. Equal abscissae give the doubling or
+    /// the point at infinity (`false`), so the inverse never sees zero.
+    fn add(&mut self, p: &mut Affine, x: &U256, y: &U256) -> bool {
+        let dx = self.fsub(x, &p.x);
+        let dy = self.fsub(y, &p.y);
+        if dx == ZERO {
+            return dy == ZERO && self.double(p);
+        }
+        let dx_inv = self.finv(&dx);
+        let slope = self.fmul(&dy, &dx_inv);
+        self.chord_end(&slope, p, x);
+        true
+    }
+
+    /// Replaces `p` by the third intersection, negated, of the line through
+    /// `p` with slope `λ`, where `x_other` is the abscissa of the second point
+    /// on the line: `x₃ = λ² − x_p − x_other`, `y₃ = λ·(x_p − x₃) − y_p`.
+    fn chord_end(&mut self, slope: &U256, p: &mut Affine, x_other: &U256) {
+        let slope2 = self.fmul(slope, slope);
+        let t = self.fsub(&slope2, &p.x);
+        let x = self.fsub(&t, x_other);
+        let dx = self.fsub(&p.x, &x);
+        let t = self.fmul(slope, &dx);
+        p.y = self.fsub(&t, &p.y);
         p.x = x;
-        p.y = y;
     }
 }
 

@@ -1,10 +1,10 @@
 #![cfg_attr(not(test), no_std)]
 //! secp256k1 ECDSA public-key recovery and verification for RISC-V guests.
 //!
-//! The double-scalar product uses a GLV split and four width-5 wNAF expansions.
-//! `Backend` exposes the modular operations, so one implementation runs on
-//! RV64IM software arithmetic ([`Software`]) or on the Xbigint `MULMOD` and
-//! `INVMOD` instructions ([`Native`] on RISC-V with the `xbigint` feature).
+//! The double-scalar product uses a GLV split and four width-5 wNAF expansions
+//! over affine points. `Backend` exposes the modular operations: the Xbigint
+//! `MULMOD` and `INVMOD` instructions ([`Native`] on RISC-V with the `xbigint`
+//! feature), or the host reference arithmetic ([`Software`]).
 //! The instruction encoding is not a stable ABI; guests call this library.
 
 mod arithmetic;
@@ -14,9 +14,7 @@ mod verify;
 #[cfg(all(target_arch = "riscv64", feature = "xbigint"))]
 mod xbigint;
 
-use arithmetic::{
-    add4, add_mod, canonical, lt, mul_wide, reduce, sub_mod, N_COMPLEMENT, P_COMPLEMENT,
-};
+use arithmetic::{add4, lt, mul_wide, reduce, sub_mod, N_COMPLEMENT, P_COMPLEMENT};
 pub use arithmetic::{N, ONE, P, U256, ZERO};
 use curve::{Affine, Ctx};
 pub use sec1::{recover_sec1, verify_sec1};
@@ -49,7 +47,6 @@ pub mod words {
 }
 
 const N_MINUS_2: U256 = U256([N.0[0] - 2, N.0[1], N.0[2], N.0[3]]);
-const SEVEN: U256 = U256([7, 0, 0, 0]);
 
 /// The modulus of an operation: the `xbigint` moduli `m = 0` and `m = 1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,72 +57,25 @@ pub enum Modulus {
     Order,
 }
 
-impl Modulus {
-    fn value(self) -> &'static U256 {
-        match self {
-            Self::Base => &P,
-            Self::Order => &N,
-        }
-    }
-}
-
-/// The sign of an `fma` term.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sign {
-    Plus,
-    Minus,
-}
-
-/// The three modular operation classes. Every result is below the modulus and
-/// every input may be any value below `2^256`. The provided `div` and `fma` are
-/// the RV64IM implementations over `mul`.
+/// The two modular operations. Every result is below the modulus and every
+/// input may be any value below `2^256`.
+///
+/// The curve code is written for the Xbigint cost model, where `inv` costs the
+/// same one instruction as `mul`: points stay affine and every group operation
+/// inverts once. [`Software`] inverts by exponentiation and serves as the host
+/// reference, not as a fast RV64IM backend.
 pub trait Backend {
-    /// `a·b mod p` (class `mul`).
+    /// `a·b mod m`.
     fn mul(&mut self, modulus: Modulus, a: &U256, b: &U256) -> U256;
 
-    /// `a·b⁻¹ mod p` (class `div`) for `b ≢ 0 mod p`, as `a·b^(p−2)`. Not
-    /// inlined, so that a trace can attribute its cycles.
+    /// `b⁻¹ mod m` for `b ≢ 0 mod m`, as `b^(m−2)`. Callers never pass zero:
+    /// the Xbigint `INVMOD` stops the trace on a zero divisor.
     #[inline(never)]
-    fn div(&mut self, modulus: Modulus, a: &U256, b: &U256) -> U256 {
-        let inverse = match modulus {
+    fn inv(&mut self, modulus: Modulus, b: &U256) -> U256 {
+        match modulus {
             Modulus::Base => base_inverse(self, b),
             Modulus::Order => power(self, Modulus::Order, b, &N_MINUS_2),
-        };
-        if *a == ONE {
-            inverse
-        } else {
-            self.mul(modulus, a, &inverse)
         }
-    }
-
-    /// `x0·y0 + s1·x1·y1 + s2·z mod p` (class `fma`) for
-    /// `[x0, y0, x1, y1, z]` and `[s1, s2]`. Zero terms and unit factors cost
-    /// no product, so a fused step costs the products of its software form.
-    /// Not inlined, so that a trace can attribute its cycles.
-    #[inline(never)]
-    fn fma(&mut self, modulus: Modulus, signs: [Sign; 2], operands: [&U256; 5]) -> U256 {
-        let [x0, y0, x1, y1, z] = operands;
-        let m = modulus.value();
-        let mut sum = term(self, modulus, x0, y0).unwrap_or(ZERO);
-        let terms = [
-            (signs[0], term(self, modulus, x1, y1)),
-            (signs[1], (*z != ZERO).then(|| canonical(z, m))),
-        ];
-        for (sign, value) in terms {
-            if let Some(value) = value {
-                sum = match sign {
-                    Sign::Plus => {
-                        self.observe(Event::Add(modulus));
-                        add_mod(&sum, &value, m)
-                    }
-                    Sign::Minus => {
-                        self.observe(Event::Sub(modulus));
-                        sub_mod(&sum, &value, m)
-                    }
-                };
-            }
-        }
-        sum
     }
 
     /// Measurement hook for every software operation and phase change.
@@ -140,9 +90,6 @@ pub enum Event {
     Add(Modulus),
     /// A subtraction or a negation.
     Sub(Modulus),
-    /// A multiple by 3 or 4, computed by shifts and one fold of the bits
-    /// above `2^256`.
-    Scale(Modulus),
     Phase(Phase),
 }
 
@@ -165,11 +112,6 @@ pub enum Phase {
     Tables,
     /// The interleaved doublings and additions.
     Ladder,
-    /// `Z⁻¹` of the result.
-    FieldInverse,
-    /// The affine coordinates of the result: both `X/Z²` and `Y/Z³` in
-    /// recovery, only `X/Z²` in verification.
-    Normalize,
 }
 
 /// Schoolbook 4×4 limb products with a folding reduction specialised to each
@@ -185,25 +127,6 @@ impl Backend for Software {
             Modulus::Base => reduce(wide, &P_COMPLEMENT, &P),
             Modulus::Order => reduce(wide, &N_COMPLEMENT, &N),
         }
-    }
-}
-
-/// `x·y` for the software `fma`, or `None` for a zero factor.
-fn term<B: Backend + ?Sized>(
-    backend: &mut B,
-    modulus: Modulus,
-    x: &U256,
-    y: &U256,
-) -> Option<U256> {
-    let m = modulus.value();
-    if *x == ZERO || *y == ZERO {
-        None
-    } else if *x == ONE {
-        Some(canonical(y, m))
-    } else if *y == ONE {
-        Some(canonical(x, m))
-    } else {
-        Some(backend.mul(modulus, x, y))
     }
 }
 
@@ -289,8 +212,8 @@ pub struct Signature {
 /// Recovers the public key `(x, y)` of a signature, or `None` when `r` or `s`
 /// is outside `[1, N)`, `v > 3`, `R.x` is not a curve abscissa, or the key is
 /// the point at infinity. High `s` is accepted, as by Ethereum's `ecrecover`
-/// precompile before its own `s` bound; the key is `r⁻¹·(s·R − z·G)`. Every
-/// `div` divisor is nonzero: `r ∈ [1, N)` and the key's `Z ≠ 0`.
+/// precompile before its own `s` bound; the key is `r⁻¹·(s·R − z·G)`. The
+/// scalar inverse has `r ∈ [1, N)`, and the curve code never inverts zero.
 pub fn recover<B: Backend>(backend: &mut B, signature: &Signature) -> Option<[U256; 2]> {
     let Signature { z, r, s, v } = *signature;
     if v > 3 || r == ZERO || !lt(&r, &N) || s == ZERO || !lt(&s, &N) {
@@ -308,8 +231,7 @@ pub fn recover<B: Backend>(backend: &mut B, signature: &Signature) -> Option<[U2
     } else {
         r
     };
-    let x2 = f.fmul(&x, &x);
-    let alpha = f.ffma([Sign::Plus, Sign::Plus], [&x2, &x, &ZERO, &ZERO, &SEVEN]);
+    let alpha = f.curve_rhs(&x);
     f.phase(Phase::Sqrt);
     let mut y = f.fsqrt(&alpha)?;
     if y[0] & 1 != v & 1 {
@@ -318,23 +240,11 @@ pub fn recover<B: Backend>(backend: &mut B, signature: &Signature) -> Option<[U2
     let point_r = Affine { x, y };
 
     f.phase(Phase::ScalarInverse);
-    let r_inv = f.backend.div(Modulus::Order, &ONE, &r);
+    let r_inv = f.backend.inv(Modulus::Order, &r);
     f.phase(Phase::Split);
-    let u1 = f.backend.fma(
-        Modulus::Order,
-        [Sign::Minus, Sign::Plus],
-        [&ZERO, &ZERO, &z, &r_inv, &ZERO],
-    );
+    let zr = f.backend.mul(Modulus::Order, &z, &r_inv);
+    let u1 = sub_mod(&ZERO, &zr, &N);
     let u2 = f.backend.mul(Modulus::Order, &s, &r_inv);
-    let q = f.double_mul(&u1, &u2, &point_r)?;
-    if q.is_infinity() {
-        return None;
-    }
-
-    f.phase(Phase::FieldInverse);
-    let z_inv = f.backend.div(Modulus::Base, &ONE, &q.z);
-    f.phase(Phase::Normalize);
-    let z_inv2 = f.fmul(&z_inv, &z_inv);
-    let z_inv3 = f.fmul(&z_inv2, &z_inv);
-    Some([f.fmul(&q.x, &z_inv2), f.fmul(&q.y, &z_inv3)])
+    let q = f.double_mul(&u1, &u2, &point_r)??;
+    Some([q.x, q.y])
 }
