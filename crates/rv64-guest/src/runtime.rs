@@ -44,7 +44,7 @@ global_asm!(
 extern "C" fn guest_main() -> ! {
     // SAFETY: the harness maps the declared heap capacity above the linker-defined stack top.
     unsafe { ALLOCATOR.init(addr_of_mut!(__stack_top).cast(), HEAP_CAPACITY) };
-    crate::secp_backend::install();
+    crate::crypto::install();
 
     // SAFETY: the harness maps this immutable input aperture for the entire run.
     let stream = unsafe { core::slice::from_raw_parts(ADVICE_START as *const u8, ADVICE_LENGTH) };

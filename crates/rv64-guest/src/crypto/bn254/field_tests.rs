@@ -43,11 +43,11 @@ fn bn254_field_word_model_matches_arkworks() {
     let mut state = 0x7c1d_ba5a_6f49_c8d3u64;
     let mut sample = || {
         let mut bytes = [0; 32];
-        for word in bytes.chunks_exact_mut(8) {
+        for word in bytes.as_chunks_mut::<8>().0 {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            word.copy_from_slice(&state.to_le_bytes());
+            *word = state.to_le_bytes();
         }
         Fq::from_le_bytes_mod_order(&bytes)
     };

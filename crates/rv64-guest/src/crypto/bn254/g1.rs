@@ -410,5 +410,4 @@ fn invmod(b: &U256) -> U256 {
 }
 
 #[cfg(test)]
-#[path = "bn254_g1/tests.rs"]
 mod tests;

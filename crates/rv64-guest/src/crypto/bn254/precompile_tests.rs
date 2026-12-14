@@ -383,11 +383,11 @@ fn g2_bytes(p: G2Affine) -> Vec<u8> {
 }
 fn random_bytes(state: &mut u64) -> [u8; 32] {
     let mut out = [0; 32];
-    for chunk in out.chunks_exact_mut(8) {
+    for chunk in out.as_chunks_mut::<8>().0 {
         *state ^= *state << 13;
         *state ^= *state >> 7;
         *state ^= *state << 17;
-        chunk.copy_from_slice(&state.to_be_bytes());
+        *chunk = state.to_be_bytes();
     }
     out
 }

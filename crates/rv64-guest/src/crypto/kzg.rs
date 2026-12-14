@@ -79,5 +79,4 @@ fn canonical(bytes: &[u8; 32]) -> Option<Fr> {
 }
 
 #[cfg(test)]
-#[path = "kzg/tests.rs"]
 mod tests;

@@ -322,5 +322,4 @@ pub(crate) fn verify_signature(msg: &[u8; 32], sig: &[u8; 64], pk: &[u8; 64]) ->
 }
 
 #[cfg(test)]
-#[path = "p256_bigint/tests.rs"]
 mod tests;

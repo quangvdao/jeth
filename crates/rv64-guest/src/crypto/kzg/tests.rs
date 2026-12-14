@@ -1,4 +1,5 @@
 use super::verify;
+use crate::crypto::GuestCrypto;
 use alloy_primitives::hex;
 use ark_bls12_381::{Fr, G1Affine, G1Projective};
 use ark_ec::{AffineRepr, CurveGroup, PrimeGroup};
@@ -21,16 +22,13 @@ const PROOF: [u8; 48] = hex!(
     "a62ad71d14c5719385c0686f1871430475bf3a00f0aa3f7b8dd99a9abc2160744faf0070725e00b60ad9a026a15b1a8c"
 );
 
-/// Checks `verify` and every provider that forwards to it against REVM.
+/// Checks `verify` and the provider's forwarding call against REVM.
 fn same(z: &[u8; 32], y: &[u8; 32], commitment: &[u8; 48], proof: &[u8; 48]) -> bool {
     let stock = Stock.verify_kzg_proof(z, y, commitment, proof);
     let context = format!("{z:02x?} {y:02x?} {commitment:02x?} {proof:02x?}");
     assert_eq!(verify(z, y, commitment, proof), stock, "{context}");
-    let software = crate::secp_software::SoftwareSecp.verify_kzg_proof(z, y, commitment, proof);
-    assert_eq!(software, stock, "{context}");
-    #[cfg(feature = "xbigint")]
     assert_eq!(
-        crate::secp_bigint::BigintSecp.verify_kzg_proof(z, y, commitment, proof),
+        GuestCrypto.verify_kzg_proof(z, y, commitment, proof),
         stock,
         "{context}"
     );

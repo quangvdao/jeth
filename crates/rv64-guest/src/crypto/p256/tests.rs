@@ -5,8 +5,13 @@ use revm_precompile::secp256r1::verify_impl as stock_verify;
 
 fn encode(msg: U256, r: U256, s: U256, x: U256, y: U256) -> [u8; 160] {
     let mut bytes = [0; 160];
-    for (word, value) in bytes.chunks_exact_mut(32).zip([msg, r, s, x, y]) {
-        word.copy_from_slice(&value.to_be_bytes::<32>());
+    for (word, value) in bytes
+        .as_chunks_mut::<32>()
+        .0
+        .iter_mut()
+        .zip([msg, r, s, x, y])
+    {
+        *word = value.to_be_bytes::<32>();
     }
     bytes
 }
@@ -95,11 +100,11 @@ fn coordinate_and_scalar_boundaries() {
 
 fn random_word(state: &mut u64) -> [u8; 32] {
     let mut word = [0; 32];
-    for chunk in word.chunks_exact_mut(8) {
+    for chunk in word.as_chunks_mut::<8>().0 {
         *state ^= *state << 13;
         *state ^= *state >> 7;
         *state ^= *state << 17;
-        chunk.copy_from_slice(&state.to_be_bytes());
+        *chunk = state.to_be_bytes();
     }
     word
 }
