@@ -3,7 +3,7 @@ set -euo pipefail
 guest_sources=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 : "${CARGO_TARGET_DIR:?set CARGO_TARGET_DIR}"
 guest_features=(--no-default-features)
-features=
+features=push-jump-fusion
 while (( $# > 1 )); do
     case $1 in
         --custom0-keccak) features+=${features:+,}custom0-keccak ;;
@@ -12,9 +12,7 @@ while (( $# > 1 )); do
     esac
     shift
 done
-if [[ -n $features ]]; then
-    guest_features+=(--features "$features")
-fi
+guest_features+=(--features "$features")
 if (( $# != 1 )); then
     echo "usage: build.sh [--custom0-keccak] [--xbigint] OUTPUT_ELF" >&2
     exit 2
@@ -36,4 +34,15 @@ RUSTC_BOOTSTRAP=1 RUSTFLAGS="$guest_flags" cargo +1.99.1 build \
     --manifest-path Cargo.toml --locked --release "${guest_features[@]}" \
     --target riscv64imac-unknown-none-elf -Zbuild-std=core,alloc \
     -Zbuild-std-features=compiler-builtins-mem
-cp -- "$CARGO_TARGET_DIR/riscv64imac-unknown-none-elf/release/ethereum-block-guest" "$guest_output"
+guest_elf=$CARGO_TARGET_DIR/riscv64imac-unknown-none-elf/release/ethereum-block-guest
+# Jump fusion turns on only where the instruction table and the gate in
+# revm-interpreter's fusion::matches hold the same copy of each of its six
+# handlers. Refuse an ELF with a second copy of any of them.
+handlers=$("${NM:-llvm-nm}" --demangle "$guest_elf" |
+    grep -E ' revm_interpreter::instructions::(control::jump|control::jumpi|control::jumpdest|fusion::push2|fusion::test_jump::<false|fusion::test_jump::<true)[:,]' |
+    sed -E 's/^[0-9a-f]+ . //; s/::<(false|true),.*/ \1/; s/::<.*//' | sort)
+if [[ $(uniq <<< "$handlers" | wc -l) -ne 6 || -n $(uniq -d <<< "$handlers") ]]; then
+    printf 'jump fusion needs one copy of each handler; found:\n%s\n' "$handlers" >&2
+    exit 1
+fi
+cp -- "$guest_elf" "$guest_output"

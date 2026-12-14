@@ -17,7 +17,8 @@ the allocator returns null. An infallible allocation that exhausts the heap reac
 
 Build with the pinned toolchain in `rust-toolchain.toml` and its `rust-src`
 component. The signature backend also needs Clang with RISC-V target support
-and `llvm-ar` to archive the guest objects. The build finds both on `PATH` by default.
+and `llvm-ar` to archive the guest objects, and `build.sh` runs `llvm-nm` (or
+`$NM`) on the ELF. The build finds all three on `PATH` by default.
 Set `CC_riscv64imac_unknown_none_elf` or `AR_riscv64imac_unknown_none_elf` to
 select different binaries. On macOS, put upstream LLVM
 ahead of Apple Clang on `PATH`. With Homebrew LLVM, run
@@ -30,6 +31,8 @@ CARGO_TARGET_DIR=target/rv64-guest crates/rv64-guest/build.sh guest.elf
 ```
 
 `build.sh` remaps absolute source paths, so the ELF is byte-identical from any checkout with the same Rust and C toolchains.
+
+Every build enables jump fusion in the vendored `revm-interpreter` (`push-jump-fusion`): `PUSH2 JUMP`, `PUSH2 JUMPI`, `ISZERO PUSH2 JUMPI` and `EQ PUSH2 JUMPI` each run as one dispatch. The interpreter turns fusion on only when the instruction table holds the same function as the gate in `fusion::matches` for each of six handlers, so `build.sh` refuses an ELF with a second copy of any of them.
 
 To use the custom-0 Keccak instructions, pass `--custom0-keccak` before the output path. This enables only `alloy-primitives/native-keccak` and the portable sponge shim. The two words are `0xc200000b` (25-lane permutation) and `0xc200100b` (XOR 17 message lanes, then permute), with pointers in `a0` and `a1` and zero instruction register fields. All shim memory accesses remain 8-aligned.
 

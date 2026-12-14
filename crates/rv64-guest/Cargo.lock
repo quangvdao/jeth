@@ -1095,6 +1095,7 @@ dependencies = [
  "k256",
  "p256",
  "postcard",
+ "revm-interpreter",
  "revm-precompile",
  "secp256k1",
  "secp256k1-xbigint",
@@ -1487,9 +1488,11 @@ dependencies = [
  "alloy-rlp",
  "alloy-rpc-types-debug",
  "alloy-trie",
+ "ark-bls12-381",
  "ark-bn254",
  "ark-ec",
  "ark-ff",
+ "ark-serialize",
  "reth-chainspec",
  "reth-consensus",
  "reth-ethereum-consensus",
@@ -1517,6 +1520,7 @@ dependencies = [
  "alloy-primitives",
  "critical-section",
  "jeth-core",
+ "revm-interpreter",
 ]
 
 [[package]]
@@ -2014,6 +2018,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rand"
+version = "0.10.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
+dependencies = [
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "rand_chacha"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2051,6 +2064,12 @@ dependencies = [
  "getrandom 0.3.4",
  "serde",
 ]
+
+[[package]]
+name = "rand_core"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "rand_xorshift"
@@ -2442,8 +2461,6 @@ dependencies = [
 [[package]]
 name = "revm-bytecode"
 version = "10.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdbb3a3d735efa94c91f2ef6bf20a35f99a77bc78f3e25bd758336901bdf9661"
 dependencies = [
  "bitvec",
  "phf 0.13.1",
@@ -2619,12 +2636,13 @@ dependencies = [
 
 [[package]]
 name = "ruint"
-version = "1.20.0"
+version = "1.21.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5e99bff0393163bb25029a6af25d3d8d202ba5b5438a74d1bd8789f5c822970"
+checksum = "a0de3fa9b4dac39cc2bd65679bacf9f531899d933605e2963b40c2129cdb55f2"
 dependencies = [
  "alloy-rlp",
  "proptest",
+ "rand 0.10.5",
  "rand 0.8.7",
  "rand 0.9.5",
  "ruint-macro",
