@@ -214,34 +214,36 @@ pub(crate) unsafe fn differ(a: *const u8, b: *const u8, n: usize) -> u64 {
 
 #[cfg(target_arch = "riscv64")]
 mod symbols {
+    use core::ffi::c_void;
+
     // SAFETY (all five): the C contracts of these functions are the
     // preconditions of the functions they call.
     #[no_mangle]
-    unsafe extern "C" fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
-        unsafe { super::copy(dst, src, n) };
+    unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
+        unsafe { super::copy(dst.cast(), src.cast(), n) };
         dst
     }
 
     #[no_mangle]
-    unsafe extern "C" fn memmove(dst: *mut u8, src: *const u8, n: usize) -> *mut u8 {
-        unsafe { super::copy_overlapping(dst, src, n) };
+    unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
+        unsafe { super::copy_overlapping(dst.cast(), src.cast(), n) };
         dst
     }
 
     #[no_mangle]
-    unsafe extern "C" fn memset(dst: *mut u8, byte: i32, n: usize) -> *mut u8 {
-        unsafe { super::fill(dst, byte as u8, n) };
+    unsafe extern "C" fn memset(dst: *mut c_void, byte: i32, n: usize) -> *mut c_void {
+        unsafe { super::fill(dst.cast(), byte as u8, n) };
         dst
     }
 
     #[no_mangle]
-    unsafe extern "C" fn memcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
-        unsafe { super::compare(a, b, n) }
+    unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+        unsafe { super::compare(a.cast(), b.cast(), n) }
     }
 
     #[no_mangle]
-    unsafe extern "C" fn bcmp(a: *const u8, b: *const u8, n: usize) -> i32 {
-        i32::from(unsafe { super::differ(a, b, n) } != 0)
+    unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
+        i32::from(unsafe { super::differ(a.cast(), b.cast(), n) } != 0)
     }
 }
 
